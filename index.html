@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Навигация для IPoster</title>
 <style>
+[hidden]{display:none!important}
+.preview #share-images{justify-content:center;margin:0}
 .event-editor{border:1px solid #aebfb5;border-left:5px solid #6b9b86;background:#f7faf8}
 .event-editor:focus-within{border-color:#07684f;box-shadow:0 0 0 2px #07684f25}
 .event-editor .event-heading{font-size:15px;color:#245342;margin:0 0 10px}
@@ -19,7 +21,7 @@ section,article{background:white;border:1px solid #d6e3dc;border-radius:16px;pad
   header h1{font-size:21px}
   main{padding-block:12px}
   .preview{position:sticky;top:12px;height:min(1000px,calc(100dvh - 76px));min-height:0;
-    grid-template-rows:auto auto auto minmax(0,1fr) auto auto auto;gap:8px;overflow-y:auto}
+    grid-template-rows:auto auto auto minmax(0,1fr) auto auto auto auto;gap:8px;overflow-y:auto}
   .preview .wide,.preview .actions{margin:0}
   .preview canvas{width:auto;height:100%;min-height:0;max-width:100%;object-fit:contain;box-shadow:none}
 }
@@ -69,6 +71,10 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
   <canvas id="poster" width="320" height="960" aria-label="Предпросмотр панели"></canvas>
   <div class="actions"><button id="previous" aria-label="Предыдущий кадр">‹</button><span id="page"></span><button id="next" aria-label="Следующий кадр">›</button></div>
   <div class="actions"><button class="primary" id="download">Скачать PNG</button><button id="all">Скачать все этажи ZIP</button></div>
+  <div class="actions" id="share-images" hidden>
+    <button id="prepare-images">Поделиться PNG всех этажей</button>
+    <button class="primary" id="send-images" hidden>Открыть меню «Поделиться»</button>
+  </div>
   <p class="muted" id="feedback" role="status"></p>
 </section>
 </main>
@@ -478,6 +484,42 @@ $("all").onclick = async () => {
 $("hall-list").replaceChildren(...Array.from(halls.values(),hall => new Option("Этаж "+hall.floor,hall.name)));
 init();
 logoReady.then(preview);
+if (navigator.share && navigator.canShare) {
+  const controls = $("share-images");
+  const prepare = $("prepare-images");
+  const send = $("send-images");
+  controls.hidden = false;
+  let files = [];
+  prepare.onclick = async () => {
+    const date = project.date;
+    const batch = floors().map(floor => ({floor,frames:pages(floor).map(frame => frame.map(event => ({...event})))}));
+    prepare.disabled = true;
+    send.hidden = true;
+    $("feedback").textContent = "Готовим PNG…";
+    try {
+      files = [];
+      for (const {floor,frames} of batch) {
+        for (let index=0;index<frames.length;index++) {
+          files.push(new File([await png(floor,frames,index)],filename(floor,index,date),{type:"image/png"}));
+        }
+      }
+      if (!files.length || !navigator.canShare({files})) {
+        $("feedback").textContent = "Не удалось передать этот набор. Скачайте нужные кадры кнопкой «Скачать PNG».";
+        return;
+      }
+      send.hidden = false;
+      $("feedback").textContent = "PNG готовы: "+files.length+".";
+    } catch {
+      $("feedback").textContent = "Не удалось подготовить PNG.";
+    } finally { prepare.disabled = false; }
+  };
+  send.onclick = async () => {
+    try { await navigator.share({files}); }
+    catch (error) {
+      if (error.name !== "AbortError") $("feedback").textContent = "Не удалось открыть меню «Поделиться».";
+    }
+  };
+}
 </script>
 <script>
 if ("serviceWorker" in navigator && window.isSecureContext && location.protocol !== "file:") {
