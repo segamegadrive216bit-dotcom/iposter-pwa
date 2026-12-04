@@ -1,5 +1,5 @@
 const prefix = "iposter:" + self.registration.scope + ":";
-const cacheName = prefix + "v1";
+const cacheName = prefix + "v2";
 const app = new URL("index.html", self.registration.scope).href;
 const assets = ["index.html", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"]
   .map(path => new URL(path, self.registration.scope).href);
