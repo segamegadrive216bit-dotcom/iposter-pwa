@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Навигация для IPoster</title>
 <style>
+dialog{width:min(360px,calc(100% - 32px));border:1px solid #aebfb5;border-radius:12px;padding:18px;color:inherit}
+dialog::backdrop{background:#102a2370}
+dialog label{margin-top:10px}
 [hidden]{display:none!important}
 .preview #share-images{justify-content:center;margin:0}
 .event-editor{border:1px solid #aebfb5;border-left:5px solid #6b9b86;background:#f7faf8}
@@ -73,11 +76,19 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
   <div class="actions"><button class="primary" id="download">Скачать PNG</button><button id="all">Скачать все этажи ZIP</button></div>
   <div class="actions" id="share-images" hidden>
     <button id="prepare-images">Поделиться PNG всех этажей</button>
-    <button class="primary" id="send-images" hidden>Открыть меню «Поделиться»</button>
   </div>
   <p class="muted" id="feedback" role="status"></p>
 </section>
 </main>
+<dialog id="download-dialog" aria-labelledby="download-title">
+  <h2 id="download-title">Скачать PNG</h2>
+  <label>Этаж<select id="download-floor"></select></label>
+  <label id="download-slide-field">Слайд<select id="download-slide"></select></label>
+  <form method="dialog" class="actions">
+    <button>Отмена</button>
+    <button type="button" class="primary" id="confirm-download">Скачать</button>
+  </form>
+</dialog>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -370,11 +381,15 @@ function download(blob,name) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href),30000);
 }
-async function png(floor,frames,index) {
-  await logoReady;
+function renderPoster(floor,frames,index) {
   const canvas = document.createElement("canvas");
   canvas.width = 320; canvas.height = 960;
   draw(canvas.getContext("2d"),floor,frames[index],index,frames.length);
+  return canvas;
+}
+async function png(floor,frames,index) {
+  await logoReady;
+  const canvas = renderPoster(floor,frames,index);
   return new Promise((resolve,reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(Error("PNG")),"image/png"));
 }
 function filename(floor,index,date) {
@@ -458,8 +473,22 @@ $("project").onchange = async () => {
     project = data; init();
   } catch { $("storage").textContent = "Не удалось открыть файл проекта IPoster."; }
 };
-$("download").onclick = async () => {
-  const floor = $("floor").value, index = page, date = project.date;
+function downloadSlides(index = 0) {
+  const frames = pages($("download-floor").value);
+  $("download-slide").replaceChildren(...frames.map((_,i) => new Option(String(i+1),String(i))));
+  $("download-slide").value = String(Math.min(index,frames.length-1));
+  $("download-slide-field").hidden = frames.length === 1;
+}
+$("download").onclick = () => {
+  $("download-floor").replaceChildren(...floors().map(floor => new Option(floor,floor)));
+  $("download-floor").value = $("floor").value;
+  downloadSlides(page);
+  $("download-dialog").showModal();
+};
+$("download-floor").onchange = () => downloadSlides();
+$("confirm-download").onclick = async () => {
+  const floor = $("download-floor").value, index = Number($("download-slide").value), date = project.date;
+  $("download-dialog").close();
   try {
     download(await png(floor,pages(floor),index),filename(floor,index,date));
     $("feedback").textContent = "PNG подготовлен.";
@@ -487,37 +516,32 @@ logoReady.then(preview);
 if (navigator.share && navigator.canShare) {
   const controls = $("share-images");
   const prepare = $("prepare-images");
-  const send = $("send-images");
   controls.hidden = false;
-  let files = [];
+  prepare.disabled = true;
+  logoReady.then(() => { prepare.disabled = false; });
   prepare.onclick = async () => {
     const date = project.date;
     const batch = floors().map(floor => ({floor,frames:pages(floor).map(frame => frame.map(event => ({...event})))}));
     prepare.disabled = true;
-    send.hidden = true;
-    $("feedback").textContent = "Готовим PNG…";
     try {
-      files = [];
+      const files = [];
+      // Encode synchronously so share runs during the original tap.
       for (const {floor,frames} of batch) {
         for (let index=0;index<frames.length;index++) {
-          files.push(new File([await png(floor,frames,index)],filename(floor,index,date),{type:"image/png"}));
+          const data = renderPoster(floor,frames,index).toDataURL("image/png");
+          const bytes = Uint8Array.from(atob(data.split(",")[1]),character => character.charCodeAt(0));
+          files.push(new File([bytes],filename(floor,index,date),{type:"image/png"}));
         }
       }
       if (!files.length || !navigator.canShare({files})) {
         $("feedback").textContent = "Не удалось передать этот набор. Скачайте нужные кадры кнопкой «Скачать PNG».";
         return;
       }
-      send.hidden = false;
-      $("feedback").textContent = "PNG готовы: "+files.length+".";
-    } catch {
-      $("feedback").textContent = "Не удалось подготовить PNG.";
+      $("feedback").textContent = "";
+      await navigator.share({files});
+    } catch (error) {
+      if (error.name !== "AbortError") $("feedback").textContent = "Не удалось поделиться PNG. Можно скачать нужный слайд отдельно.";
     } finally { prepare.disabled = false; }
-  };
-  send.onclick = async () => {
-    try { await navigator.share({files}); }
-    catch (error) {
-      if (error.name !== "AbortError") $("feedback").textContent = "Не удалось открыть меню «Поделиться».";
-    }
   };
 }
 </script>
