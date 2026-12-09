@@ -5,6 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Навигация для IPoster</title>
 <style>
+.hall-field{position:relative;flex:1;min-width:110px}
+.hall-options{position:absolute;inset:auto auto auto 0;z-index:3;width:min(320px,calc(100vw - 80px));min-width:100%;
+  max-height:280px;overflow:auto;background:white;border:1px solid #aebfb5;border-radius:8px;
+  padding:4px;box-shadow:0 6px 20px #102a2326}
+.hall-options[hidden]{display:none}
+.hall-options button{display:flex;width:100%;justify-content:space-between;align-items:baseline;gap:8px;
+  border:0;text-align:left;padding:6px 8px}
+.hall-options button:focus-visible,.hall-options button:hover{background:#e2f1e9}
+.hall-options small{color:#597168;white-space:nowrap;font-weight:400}
+.event-editor[data-warning]{border-left-color:#ac620d}
+.event-warning{color:#884806;font-weight:600;margin-bottom:8px}
+.event-warning[hidden]{display:none}
+.preview canvas[data-clickable]{cursor:pointer}
+.event-editor:focus{outline:2px solid #07684f;outline-offset:2px}
+@media(max-width:780px){.hall-options{max-height:220px}.hall-options button{min-height:44px}}
+
 dialog{width:min(360px,calc(100% - 32px));border:1px solid #aebfb5;border-radius:12px;padding:18px;color:inherit}
 dialog::backdrop{background:#102a2370}
 dialog label{margin-top:10px}
@@ -61,9 +77,8 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
   </div>
   <div id="routes" class="fields"></div>
   <div id="events"></div>
-  <datalist id="hall-list"></datalist>
   <footer>
-    <div class="actions"><button id="backup">Сохранить проект</button><button id="restore">Открыть проект</button><input id="project" type="file" accept=".json,application/json" hidden></div>
+    <div class="actions"><button id="copy-day">Скопировать день</button><button id="backup">Сохранить проект</button><button id="restore">Открыть проект</button><input id="project" type="file" accept=".json,application/json" hidden></div>
     <p class="muted status" id="storage" role="status"></p>
   </footer>
 </section>
@@ -80,6 +95,17 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
   <p class="muted" id="feedback" role="status"></p>
 </section>
 </main>
+<dialog id="copy-day-dialog" aria-labelledby="copy-day-title">
+  <h2 id="copy-day-title">Скопировать расписание</h2>
+  <p class="muted">Копии добавятся к записям выбранного дня.</p>
+  <form id="copy-day-form">
+    <label>На какую дату<input id="copy-date" type="date" required></label>
+    <div class="actions">
+      <button type="button" id="cancel-copy-day">Отмена</button>
+      <button class="primary">Скопировать</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="download-dialog" aria-labelledby="download-title">
   <h2 id="download-title">Скачать PNG</h2>
   <label>Этаж<select id="download-floor"></select></label>
@@ -233,16 +259,75 @@ function list() {
     const arrowField = field("Стрелка на этаже","select",event.direction,set("direction"));
     const hallField = field("Зал","text",event.room,set("room"));
     const hallInput = hallField.querySelector("input");
-    hallInput.setAttribute("list","hall-list");
-    hallInput.addEventListener("change",() => {
-      const hall = halls.get(hallKey(hallInput.value));
-      if (!hall) return;
+    const hallPicker = document.createElement("div");
+    hallPicker.className = "hall-field";
+    const options = document.createElement("div");
+    options.className = "hall-options";
+    options.id = "hall-options-"+index;
+    hallInput.setAttribute("aria-controls",options.id);
+    hallInput.setAttribute("aria-expanded","false");
+    hallInput.autocomplete = "off";
+    const setOpen = open => {
+      options.hidden = !open;
+      hallInput.setAttribute("aria-expanded",String(open));
+    };
+    const applyHall = hall => {
       event.room = hallInput.value = hall.name;
       event.floor = floorField.querySelector("input").value = hall.floor;
       event.direction = arrowField.querySelector("select").value = hall.direction;
       update();
+    };
+    const showHalls = query => {
+      const key = hallKey(query);
+      options.replaceChildren();
+      for (const [name,hall] of halls) {
+        if (!name.includes(key)) continue;
+        const choice = document.createElement("button");
+        choice.type = "button";
+        const floorLabel = document.createElement("small");
+        floorLabel.textContent = "Этаж "+hall.floor;
+        choice.append(hall.name,floorLabel);
+        choice.onpointerdown = event => {
+          if (event.pointerType === "mouse") event.preventDefault();
+        };
+        choice.onclick = () => {
+          applyHall(hall);
+          hallInput.focus();
+          setOpen(false);
+        };
+        options.append(choice);
+      }
+      setOpen(options.childElementCount > 0);
+    };
+    setOpen(false);
+    hallInput.addEventListener("click",() => showHalls(""));
+    hallInput.addEventListener("input",() => showHalls(hallInput.value));
+    hallInput.addEventListener("change",() => {
+      const hall = halls.get(hallKey(hallInput.value));
+      if (hall) applyHall(hall);
     });
-    fields.append(hallField,floorField,arrowField);
+    hallPicker.addEventListener("keydown",event => {
+      if (event.key === "Escape" && !options.hidden) {
+        event.preventDefault();
+        hallInput.focus();
+        setOpen(false);
+      }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      if (event.target === hallInput && options.hidden) showHalls("");
+      if (options.hidden) return;
+      event.preventDefault();
+      const choices = [...options.children];
+      const current = choices.indexOf(event.target);
+      const next = event.key === "ArrowDown" ? current+1 : current === -1 ? choices.length-1 : current-1;
+      (choices[next] ?? hallInput).focus();
+    });
+    hallPicker.addEventListener("focusout",event => {
+      if (!hallPicker.contains(event.relatedTarget)) setTimeout(() => {
+        if (!hallPicker.contains(document.activeElement)) setOpen(false);
+      },150);
+    });
+    hallPicker.append(hallField,options);
+    fields.append(hallPicker,floorField,arrowField);
     const actions = document.createElement("div");
     actions.className = "actions";
     const button = (text,action) => {
@@ -271,7 +356,10 @@ function list() {
       project.events = project.events.filter(item => item !== event);
       list(); update();
     }));
-    article.append(heading,title,fields,actions);
+    const warning = document.createElement("p");
+    warning.className = "event-warning";
+    warning.hidden = true;
+    article.append(heading,warning,title,fields,actions);
     entries.append(article);
   }
 }
@@ -288,7 +376,7 @@ function textLines(ctx,text,width) {
   }
   return lines;
 }
-function fitted(ctx,text,x,y,width,maxLines,size,minSize,color,weight,maxHeight=Infinity) {
+function fitted(ctx,text,x,y,width,maxLines,size,minSize,color,weight,maxHeight=Infinity,onTruncate) {
   let lines;
   for (;size>=minSize;size--) {
     ctx.font = weight+" "+size+"px 'Segoe UI', sans-serif";
@@ -301,6 +389,7 @@ function fitted(ctx,text,x,y,width,maxLines,size,minSize,color,weight,maxHeight=
   }
   const tooWide = lines.findIndex(line => ctx.measureText(line).width > width);
   if (lines.length > maxLines || tooWide !== -1) {
+    onTruncate?.();
     lines.length = Math.min(lines.length,maxLines,tooWide === -1 ? Infinity : tooWide+1);
     const last = lines.length-1;
     const tail = Array.from(lines[last]);
@@ -334,7 +423,7 @@ function drawArrow(ctx, arrow, x, y, size) {
   ctx.fill();
   ctx.restore();
 }
-function draw(ctx, floor, events, index, total) {
+function draw(ctx, floor, events, index, total, onCard) {
   const cardBackground = "#173a2d";
   ctx.textBaseline = "top";
   ctx.fillStyle = "#0b211a";
@@ -347,8 +436,11 @@ function draw(ctx, floor, events, index, total) {
     const y = i*(height+gap);
     ctx.fillStyle = cardBackground;
     ctx.fillRect(0,y,320,height);
-    if (compact) fitted(ctx,event.title,16,y+8,288,Infinity,23,17,"#fff",750,height-61);
-    else fitted(ctx,event.title,16,y+22,288,Infinity,events.length === 3 ? 36 : 43,20,"#fff",750,height-108);
+    let truncated = false;
+    const markTruncated = () => { truncated = true; };
+    if (compact) fitted(ctx,event.title,16,y+8,288,Infinity,23,17,"#fff",750,height-61,markTruncated);
+    else fitted(ctx,event.title,16,y+22,288,Infinity,events.length === 3 ? 36 : 43,20,"#fff",750,height-108,markTruncated);
+    onCard?.({event,y,height,truncated});
     const arrow = floor === event.floor.trim() ? event.direction : route(floor,event.floor.trim());
     const room = event.room.trim();
     const destinationFloor = event.floor.trim();
@@ -362,6 +454,7 @@ function draw(ctx, floor, events, index, total) {
   if (total > 1) fitted(ctx,"Кадр "+(index+1)+" / "+total,16,850,288,1,18,18,"#d1e9db",600);
   if (logo.naturalWidth) ctx.drawImage(logo,16,878,288,288*logo.naturalHeight/logo.naturalWidth);
 }
+let previewCards = [];
 function preview() {
   const floor = $("floor").value;
   const frames = pages(floor);
@@ -369,9 +462,37 @@ function preview() {
   $("page").textContent = (page+1)+" / "+frames.length;
   $("previous").disabled = page === 0;
   $("next").disabled = page === frames.length-1;
-  $("download").disabled = $("all").disabled = !floor;
-  draw(context,floor,frames[page],page,frames.length);
+  $("download").disabled = !floor;
+  previewCards = [];
+  draw(context,floor,frames[page],page,frames.length,card => previewCards.push(card));
+  $("poster").toggleAttribute("data-clickable",previewCards.length > 0);
+  const truncated = new Set(previewCards.filter(card => card.truncated).map(card => card.event));
+  const events = selectedEvents();
+  $("copy-day").disabled = !events.some(event => event.title.trim());
+  events.forEach((event,index) => {
+    const article = entries.children[index];
+    const messages = [];
+    if (event.title.trim() && !event.room.trim()) messages.push("Укажите зал.");
+    if (truncated.has(event)) messages.push("На этом кадре название обрезано.");
+    const warning = article.querySelector(".event-warning");
+    warning.textContent = messages.join(" ");
+    warning.hidden = !messages.length;
+    article.toggleAttribute("data-warning",messages.length > 0);
+  });
 }
+$("poster").onclick = click => {
+  const bounds = $("poster").getBoundingClientRect();
+  const scale = Math.min(bounds.width/320,bounds.height/960);
+  const x = (click.clientX-bounds.left-(bounds.width-320*scale)/2)/scale;
+  const y = (click.clientY-bounds.top-(bounds.height-960*scale)/2)/scale;
+  if (x < 0 || x >= 320) return;
+  const card = previewCards.find(card => y >= card.y && y < card.y+card.height);
+  if (!card) return;
+  const article = entries.children[selectedEvents().indexOf(card.event)];
+  article.scrollIntoView({block:"center"});
+  article.tabIndex = -1;
+  article.focus({preventScroll:true});
+};
 function download(blob,name) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
@@ -460,6 +581,29 @@ $("add").onclick = () => {
   list(); update();
   entries.lastElementChild.querySelector("textarea").focus();
 };
+$("copy-day").onclick = () => {
+  const tomorrow = new Date(project.date+"T00:00:00Z");
+  tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
+  $("copy-date").value = tomorrow.toISOString().slice(0,10);
+  $("copy-date").setCustomValidity("");
+  $("copy-day-dialog").showModal();
+};
+$("copy-date").oninput = () => $("copy-date").setCustomValidity("");
+$("cancel-copy-day").onclick = () => $("copy-day-dialog").close();
+$("copy-day-form").onsubmit = submit => {
+  submit.preventDefault();
+  const date = $("copy-date").value;
+  if (date === project.date) {
+    $("copy-date").setCustomValidity("Выберите другую дату.");
+    $("copy-date").reportValidity();
+    return;
+  }
+  const copies = selectedEvents().filter(event => event.title.trim()).map(event => ({...event,date}));
+  project.events.push(...copies);
+  project.date = date;
+  $("copy-day-dialog").close();
+  init();
+};
 $("backup").onclick = () => download(new Blob([JSON.stringify(project)],{type:"application/json"}),"iposter-project.json");
 $("restore").onclick = () => $("project").click();
 $("project").onchange = async () => {
@@ -510,7 +654,6 @@ $("all").onclick = async () => {
     $("feedback").textContent = "Архив подготовлен. Файлов: "+files.length+".";
   } catch { $("feedback").textContent = "Не удалось подготовить архив."; }
 };
-$("hall-list").replaceChildren(...Array.from(halls.values(),hall => new Option("Этаж "+hall.floor,hall.name)));
 init();
 logoReady.then(preview);
 if (navigator.share && navigator.canShare) {
